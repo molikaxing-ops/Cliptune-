@@ -1,0 +1,60 @@
+name: Build debug APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Download the code
+        uses: actions/checkout@v7
+
+      # Works whether the project is at the top of the repository or inside a folder.
+      - name: Find the project folder
+        id: project
+        run: |
+          settings=$(find . -name settings.gradle.kts -not -path './.git/*' | head -n 1)
+          if [ -z "$settings" ]; then
+            echo "::error::settings.gradle.kts was not found. Upload the project files to the repository."
+            exit 1
+          fi
+          dir=$(dirname "$settings")
+          for file in gradlew gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties app/build.gradle.kts; do
+            if [ ! -f "$dir/$file" ]; then
+              echo "::error::Missing file: $dir/$file"
+              exit 1
+            fi
+          done
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK 37.1
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" "platforms;android-37.1" "build-tools;36.0.0"
+
+      # "bash gradlew" works even if the upload lost the executable permission.
+      - name: Build debug APK
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: bash gradlew :app:assembleDebug --no-daemon --console=plain
+
+      - name: Save the APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: ClipTune-debug-apk
+          path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
